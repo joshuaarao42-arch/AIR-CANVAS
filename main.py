@@ -58,6 +58,7 @@ class HandState:
     dwell_btn: int = -1
     dwell_t: float = 0.0
     palm_t: float = 0.0
+    rock_held: bool = False
     seen_t: float = 0.0
     history: list = field(default_factory=list)
 
@@ -291,7 +292,10 @@ class App:
         else:
             st.palm_t = 0.0
 
-        if g == ROCK and now - self.last_rock_t > 1.5:
+        # Play once per gesture: holding it would otherwise restart the song.
+        rock_started = g == ROCK and not st.rock_held
+        st.rock_held = g == ROCK
+        if rock_started and now - self.last_rock_t > 1.5:
             self.last_rock_t = now
             self.start_playback()
             if self.playing:
