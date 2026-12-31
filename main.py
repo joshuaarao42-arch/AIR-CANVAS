@@ -2,6 +2,7 @@
 import argparse
 import math
 import random
+import sys
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -65,13 +66,17 @@ class HandState:
 
 class App:
     def __init__(self, cam_index, width, height):
-        self.cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW)
-        if not self.cap.isOpened():
+        if sys.platform == "win32":
+            self.cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW)
+            if not self.cap.isOpened():
+                self.cap = cv2.VideoCapture(cam_index)
+        else:
             self.cap = cv2.VideoCapture(cam_index)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
         ok, frame = self.cap.read()
         if not ok:
+            self.cap.release()
             raise SystemExit(f"Could not read from camera {cam_index}. Try --camera 1")
         h0, w0 = frame.shape[:2]
         self.setup(UI_W, int(round(UI_W * h0 / w0 / 2)) * 2)
@@ -189,7 +194,10 @@ class App:
     def redraw_canvas(self):
         self.canvas[:] = 0
         self.core[:] = 0
+        self.ink_dirty = True
         for s in self.strokes:
+            if not s.points:
+                continue
             pts = s.points if len(s.points) > 1 else s.points * 2
             for p0, p1 in zip(pts, pts[1:]):
                 self.ink_segment(p0, p1, s.instrument)
@@ -237,7 +245,8 @@ class App:
         for s in self.strokes:
             buckets = {}
             for x, y in s.points:
-                buckets.setdefault(min(STEPS - 1, int(x / col_w)), []).append(y)
+                step_idx = max(0, min(STEPS - 1, int(x / col_w)))
+                buckets.setdefault(step_idx, []).append(y)
             for step, ys in buckets.items():
                 y = float(np.mean(ys))
                 self.schedule[step].append((s.instrument, self.y_to_note(y), (step + 0.5) * col_w, y))
@@ -345,9 +354,13 @@ class App:
         self.synth.sfx("click")
         if btn < len(INSTRUMENTS):
             self.tool = btn
+            for st in self.hands.values():
+                st.stroke = None
             self.toast(f"{INSTRUMENTS[btn][0]} selected")
         elif btn == ERASER:
             self.tool = ERASER
+            for st in self.hands.values():
+                st.stroke = None
             self.toast("Eraser")
         elif btn == CLEAR:
             self.clear()
@@ -582,7 +595,7 @@ class App:
 
     def draw_toast(self, out, now):
         age = now - self.toast_t
-        if age > 1.4:
+        if not self.toast_msg or age < 0 or age > 1.4:
             return
         op = min(1.0, age / 0.12, (1.4 - age) / 0.3)
         tw, th = ui.text_size(self.toast_msg, 17, "semibold")
@@ -614,7 +627,7 @@ class App:
                 if not ok:
                     break
                 frame = cv2.flip(frame, 1)
-                if frame.shape[1] != self.w:
+                if frame.shape[1] != self.w or frame.shape[0] != self.h:
                     frame = cv2.resize(frame, (self.w, self.h))
                 now = time.monotonic()
                 hands = self.tracker.process(frame)  # landmarks are already mapped to canvas pixels
@@ -649,10 +662,12 @@ class App:
                 elif key == ord("s"):
                     name = time.strftime("air_canvas_%Y%m%d_%H%M%S.png")
                     glow, ink, ink_mask = self.ink_layers()
-                    art = glow.copy()
+                    art = cv2.max(glow, ink)
                     cv2.copyTo(ink, ink_mask, art)
-                    cv2.imwrite(name, art)
-                    self.toast(f"Saved {name}")
+                    if cv2.imwrite(name, art):
+                        self.toast(f"Saved {name}")
+                    else:
+                        self.toast("Could not save image")
                 elif ord("1") <= key <= ord("4"):
                     self.press(key - ord("1"))
                 elif key == ord("e"):

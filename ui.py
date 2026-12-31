@@ -8,7 +8,14 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-_FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+_FONT_DIRS = [
+    os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
+    "/System/Library/Fonts",
+    "/Library/Fonts",
+    "/usr/share/fonts/truetype/dejavu",
+    "/usr/share/fonts/truetype/noto",
+    "/usr/share/fonts/TTF",
+]
 _FONTS = {
     "regular": ["segoeui.ttf", "DejaVuSans.ttf", "Arial.ttf"],
     "semibold": ["seguisb.ttf", "segoeuib.ttf", "DejaVuSans-Bold.ttf", "Arial Bold.ttf"],
@@ -20,7 +27,8 @@ _FONTS = {
 @lru_cache(maxsize=None)
 def _font(weight, size):
     for name in _FONTS[weight]:
-        for path in (os.path.join(_FONT_DIR, name), name):
+        candidates = [os.path.join(d, name) for d in _FONT_DIRS] + [name]
+        for path in candidates:
             try:
                 return ImageFont.truetype(path, size)
             except OSError:
@@ -35,11 +43,16 @@ def has_emoji():
 @lru_cache(maxsize=512)
 def _text_sprite(text, size, color, weight):
     """Render text once -> (bgr float32, alpha float32)."""
+    if not text:
+        return None
     font = _font(weight, size)
     if font is None:
         return None
     emoji = weight == "emoji"
-    l, t, r, b = font.getbbox(text)
+    bbox = font.getbbox(text)
+    if bbox is None:
+        return None
+    l, t, r, b = bbox
     w, h = max(1, r - l + 4), max(1, b - t + 4)
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ImageDraw.Draw(im).text((2 - l, 2 - t), text, font=font,
@@ -139,6 +152,8 @@ class OverlayCache:
     def draw(self, out, key, rect, fn):
         x0, y0, x1, y1 = (int(v) for v in rect)
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(self.w, x1), min(self.h, y1)
+        if x0 >= x1 or y0 >= y1:
+            return
         entry = self.store.get(key)
         if entry is None:
             if len(self.store) > 96:

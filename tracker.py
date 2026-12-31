@@ -1,4 +1,5 @@
 """Hand tracking with MediaPipe Hand Landmarker + simple gesture reading."""
+import os
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -56,7 +57,14 @@ def ensure_model() -> Path:
     if not MODEL_PATH.exists():
         MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
         print("Downloading MediaPipe hand model (~8 MB) ...")
-        urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
+        tmp_path = MODEL_PATH.with_suffix(".tmp")
+        try:
+            urllib.request.urlretrieve(MODEL_URL, tmp_path)
+            os.replace(tmp_path, MODEL_PATH)
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            raise
     return MODEL_PATH
 
 
